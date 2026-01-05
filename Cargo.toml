@@ -13,7 +13,7 @@ categories = ["hardware-support"]
 libdrm_amdgpu_sys = { version = "0.8.4", optional = true }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-windows = { version = "0.61.1", features = ["Win32_System_Performance", "Win32_Foundation"] }
+windows = { version = "0.61.1", features = ["Win32_System_Performance", "Win32_Foundation", "Win32_Graphics_Dxgi"] }
 wmi = "0.15.1"
 serde = "1.0.219"
 

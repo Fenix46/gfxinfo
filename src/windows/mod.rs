@@ -6,6 +6,9 @@ use windows::{
     PdhCloseQuery, PdhCollectQueryData, PdhGetFormattedCounterValue, PdhGetRawCounterValue,
     PdhOpenQueryW,
   },
+  Win32::Graphics::Dxgi::{
+    CreateDXGIFactory1, IDXGIAdapter1, IDXGIFactory1, DXGI_ADAPTER_DESC1,
+  },
   core::PCWSTR,
 };
 use wmi::{COMLibrary, WMIConnection};
@@ -94,6 +97,58 @@ struct WMIGpu {
   adapter_ram: Option<u64>,
 }
 
+#[derive(Debug)]
+struct DxgiAdapterInfo {
+  description: String,
+  dedicated_video_memory: u64,
+}
+
+/// Get VRAM via DXGI by enumerating adapters and selecting the best one
+fn get_vram_via_dxgi() -> Result<u64, Box<dyn Error>> {
+  unsafe {
+    let factory: IDXGIFactory1 = CreateDXGIFactory1()?;
+    let mut adapters: Vec<DxgiAdapterInfo> = Vec::new();
+    let mut adapter_index = 0;
+
+    loop {
+      let adapter: Result<IDXGIAdapter1, _> = factory.EnumAdapters1(adapter_index);
+      match adapter {
+        Ok(adapter) => {
+          let mut desc = DXGI_ADAPTER_DESC1::default();
+          adapter.GetDesc1(&mut desc)?;
+
+          // Convert wide string description to Rust String
+          let description = String::from_utf16_lossy(&desc.Description)
+            .trim_end_matches('\0')
+            .to_string();
+
+          // Filter out Microsoft Basic adapters
+          if !description.contains("Microsoft Basic Render Driver")
+            && !description.contains("Microsoft Basic Display Adapter")
+          {
+            adapters.push(DxgiAdapterInfo {
+              description,
+              dedicated_video_memory: desc.DedicatedVideoMemory as u64,
+            });
+          }
+
+          adapter_index += 1;
+        }
+        Err(_) => break, // No more adapters
+      }
+    }
+
+    // Sort by DedicatedVideoMemory (highest first) and pick the best
+    adapters.sort_by(|a, b| b.dedicated_video_memory.cmp(&a.dedicated_video_memory));
+
+    if let Some(best_adapter) = adapters.first() {
+      Ok(best_adapter.dedicated_video_memory)
+    } else {
+      Err("No suitable DXGI adapter found".into())
+    }
+  }
+}
+
 pub fn active_gpu() -> Result<Box<dyn Gpu>, Box<dyn Error>> {
   // Prefer using the easy Nvidia library
   #[cfg(feature = "nvidia")]
@@ -128,8 +183,12 @@ pub fn active_gpu() -> Result<Box<dyn Gpu>, Box<dyn Error>> {
     None => return Err("No GPU found".into()),
   };
 
+  // Get VRAM via DXGI (preferred) with WMI fallback
+  let total_vram = get_vram_via_dxgi()
+    .unwrap_or_else(|_| gpu.adapter_ram.unwrap_or(0));
+
   Ok(Box::new(WindowsGpu {
-    total_vram: gpu.adapter_ram.unwrap_or(0),
+    total_vram,
 
     vendor: gpu
       .video_processor
