@@ -82,11 +82,16 @@ impl GpuInfo for WindowsGpuInfo {
 #[serde(rename = "Win32_VideoController")]
 #[serde(rename_all = "PascalCase")]
 struct WMIGpu {
-  name: String,
-  video_processor: String,
-  adapter_compatibility: String,
-  device_id: String,
-  adapter_ram: u32,
+  #[serde(default)]
+  name: Option<String>,
+  #[serde(default)]
+  video_processor: Option<String>,
+  #[serde(default)]
+  adapter_compatibility: Option<String>,
+  #[serde(default)]
+  device_id: Option<String>,
+  #[serde(default)]
+  adapter_ram: Option<u64>,
 }
 
 pub fn active_gpu() -> Result<Box<dyn Gpu>, Box<dyn Error>> {
@@ -101,19 +106,46 @@ pub fn active_gpu() -> Result<Box<dyn Gpu>, Box<dyn Error>> {
 
   let com = COMLibrary::new()?;
   let wmi = WMIConnection::new(com)?;
-  let gpu: Vec<WMIGpu> = wmi.raw_query("SELECT * FROM Win32_VideoController")?;
+  let mut gpus: Vec<WMIGpu> = wmi.raw_query("SELECT * FROM Win32_VideoController")?;
 
-  let gpu = match gpu.first() {
+  // Filter out "Microsoft Basic" GPUs
+  gpus.retain(|g| {
+    !g.name
+      .as_ref()
+      .map(|n| n.contains("Microsoft Basic"))
+      .unwrap_or(false)
+  });
+
+  // Sort by AdapterRAM (highest first) and pick the best GPU
+  gpus.sort_by(|a, b| {
+    let a_ram = a.adapter_ram.unwrap_or(0);
+    let b_ram = b.adapter_ram.unwrap_or(0);
+    b_ram.cmp(&a_ram)
+  });
+
+  let gpu = match gpus.first() {
     Some(gpu) => gpu,
     None => return Err("No GPU found".into()),
   };
 
   Ok(Box::new(WindowsGpu {
-    total_vram: gpu.adapter_ram as u64,
+    total_vram: gpu.adapter_ram.unwrap_or(0),
 
-    vendor: gpu.video_processor.clone(),
-    model: gpu.name.clone(),
-    family: gpu.adapter_compatibility.clone(),
+    vendor: gpu
+      .video_processor
+      .as_ref()
+      .map(|s| s.clone())
+      .unwrap_or_else(|| "Unknown".to_string()),
+    model: gpu
+      .name
+      .as_ref()
+      .map(|s| s.clone())
+      .unwrap_or_else(|| "Unknown".to_string()),
+    family: gpu
+      .adapter_compatibility
+      .as_ref()
+      .map(|s| s.clone())
+      .unwrap_or_else(|| "Unknown".to_string()),
     // TODO: fix
     device_id: 0x0,
   }))
