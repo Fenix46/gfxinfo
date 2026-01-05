@@ -114,8 +114,7 @@ fn get_vram_via_dxgi() -> Result<u64, Box<dyn Error>> {
       let adapter: Result<IDXGIAdapter1, _> = factory.EnumAdapters1(adapter_index);
       match adapter {
         Ok(adapter) => {
-          let mut desc = DXGI_ADAPTER_DESC1::default();
-          adapter.GetDesc1(&mut desc)?;
+          let desc = adapter.GetDesc1()?;
 
           // Convert wide string description to Rust String
           let description = String::from_utf16_lossy(&desc.Description)
